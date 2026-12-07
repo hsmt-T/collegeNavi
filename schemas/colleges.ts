@@ -1,17 +1,29 @@
 import { z } from 'zod'
+import {
+  idSchema,
+  schoolNameSchema,
+  locationSchema,
+  fieldSchema,
+  websiteSchema,
+  descriptionSchema,
+  featuresSchema,
+  prefectureCodeSchema,
+  publicationStatusSchema,
+  nonNegativeIntegerSchema,
+} from './constraints'
 
 /** colleges の保存済みレコード。制約の未確定事項は README.md を参照。 */
 export const collegeSchema = z.object({
-  id: z.number().int(),
-  name: z.string(),
-  location: z.string(),
-  field: z.string(),
-  site: z.string(),
-  description: z.string(),
-  features: z.string(),
-  prefecture_code: z.string(),
-  publication_status: z.string(),
-  search_revision: z.number().int(),
+  id: idSchema,
+  name: schoolNameSchema,
+  location: locationSchema,
+  field: fieldSchema,
+  site: websiteSchema,
+  description: descriptionSchema,
+  features: featuresSchema,
+  prefecture_code: prefectureCodeSchema,
+  publication_status: publicationStatusSchema,
+  search_revision: nonNegativeIntegerSchema,
 })
 
 export type College = z.infer<typeof collegeSchema>
