@@ -43,12 +43,107 @@ const app = new Hono<{ Bindings: CloudflareBindings }>()
 | `/openapi.json` | OpenAPI 3.1のJSON定義                                     |
 
 既存の `GET /health/db` は通常のHonoルートのままとし、OpenAPI定義には含めません。
-現時点のOpenAPI定義には業務APIが未登録のため、エンドポイント一覧は空です。
+担当者認証・学校情報の取得／保存の6本の業務APIを登録しています。
 Swagger UIは同じオリジンのAPIへリクエストします。UIのJS・CSSは外部CDNから読み込みます。
 
 APIの追加時は `@hono/zod-openapi` の `createRoute` と `app.openapi` でルートを登録し、
 入力・応答スキーマは `/schemas` のZod 4スキーマを共有してください。
 ルート定義からOpenAPIを生成するため、別のJSON仕様を手作業で管理する必要はありません。
+
+## 担当者認証・学校情報API
+
+オニオンアーキテクチャの各層を `auth` と `college` に分割します。
+`domain/{auth,college}/repository.ts` に永続化のインターフェース、`application/{auth,college}/service.ts` にユースケース、
+`infra/d1/{auth,college}-repository.ts` にSQL、`presentation/{auth,college}/` にルート・ミドルウェアを配置します。
+認証側の暗号処理のインターフェースは `domain/auth/password-hasher.ts`・`token-service.ts`、そのJWT・ハッシュ実装は `infra/auth/`、エラー型とHTTPエラー仕様は共通部分として保持します。
+
+| メソッド | パス             | 内容                                   |
+| -------- | ---------------- | -------------------------------------- |
+| POST     | `/auth/register` | 担当者・学校下書き・所属の一括登録     |
+| POST     | `/auth/login`    | JWTとD1セッションの発行                |
+| POST     | `/auth/logout`   | 現在のJWTセッションの削除（204）       |
+| GET      | `/me`            | 担当者と所属キャンパス一覧             |
+| GET      | `/me/college`    | 学校・キーワード・画像・イベントの取得 |
+| PATCH    | `/me/college`    | 学校下書きの部分更新                   |
+
+登録は `school_name`・`staff_name`・`email`・`password`・`password_confirmation` を受け取ります。
+担当者氏名は `clients.name`、所属は `client_colleges` に保存します。メールは小文字化して保存し、DBのUNIQUEでも重複を防ぎます。
+登録時には学校名以外が空の `draft` を作成します。登録成功ではログインせず、別途 `/auth/login` を呼びます。
+
+ログインは `email`・`password` を受け取り、`access_token`・`token_type: Bearer`・`expires_in: 3600` を返します。
+以降は `Authorization: Bearer <access_token>` を指定します。Cookie認証・リフレッシュトークンは使用せず、期限切れ時は再ログインします。
+JWTはHS256固定で署名し、issuer・audience・有効期限・担当者ID・jtiと、D1のセッションを毎回確認します。
+ログアウトはそのJWTだけを失効させ、別端末のログインは維持します。期限切れセッションは次のログイン時に削除します。
+認証レスポンスと学校情報は `Cache-Control: no-store`、担当者の応答は `password_hash` を含まない明示的なフィールド一覧です。
+
+パスワードは8～128文字の入力を改変せず、ランダムな16バイトのソルト付きscryptで保存します。
+`@noble/hashes` の `scryptAsync` を使い、N=16384・r=8・p=5・出力32バイトです。
+この設定は [OWASPのscrypt設定候補](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html) に基づきます。
+暗号処理はCPUを使用するため、本番WorkersのCPU制限は実測に合わせて設定してください。
+
+所属が1件なら `/me/college` の対象は自動で決定します。複数なら `?college_id=123` が必要です（省略時409）。
+所属のないIDは403、所属0件でID省略なら404です。担当者IDや所属はリクエスト本文から受け取りません。
+
+PATCHでは `name`・`location`・`field`・`site`・`description`・`features`・`prefecture_code`・`keywords` のうち1項目以上を指定します。
+省略項目は維持し、`keywords` を指定すると配列全体を置き換えます。空配列は全件削除です。
+学校名は必須、その他の学校項目は入力途中の空欄を許可します。公開状態・ID・revisionなど未知のキーや、イベント入力は拒否します。
+`draft` のみ編集でき、公開中・アーカイブ済みは409です。イベント更新・写真アップロード・公開処理は別APIとして今後実装します。
+成功時はGETと同じ `{ college, keywords, images, events }` を返します。
+
+キーワードは前後空白を除去して最大3件・各15文字・重複なしで検証します。
+学校情報とキーワードはD1 batchで一括更新し、DB側でも重複・4件目・学校変更による上限超過を拒否します。
+キーワードの内容・順序または都道府県が変わった場合だけsearch_revisionを進め、同期要求を同じトランザクションでpendingにします。
+同期の実行ワーカーは今回の対象外です。`index_version: keywords-v1` はキーワード連結形式の仮の世代名です。
+
+エラー形式は `{ "error": { "code": "...", "message": "..." } }` です。
+入力不正は400、認証失敗は401、所属違反は403、対象なしは404、メール重複などは409、本文64KB超過は413、認証設定不足は503です。
+
+## DBとJWTの初期設定
+
+`migrations/0001_school_auth.sql` は空のD1向けの初期DDLです。7つの学校関連テーブルと `auth_sessions` を作成します。
+ローカルの空DBに適用する例：
+
+```sh
+pnpm exec wrangler d1 migrations apply D1 --local
+pnpm cf-typegen
+```
+
+既存テーブルがあるDBに初期DDLをそのまま適用しないでください。
+旧 `clients.college_id` がある場合は、既存のID・メール・ハッシュを維持して所属を `client_colleges` に移し、担当者氏名を補完する別の移行が必要です。
+本番D1へのマイグレーションは自動デプロイに含めず、実DBの定義・既存データを確認してから別途適用します。
+
+JWT署名鍵は暗号学的乱数から生成した32バイト以上の値を `JWT_SECRET` として設定します。
+本番はCloudflareのSecretに登録し、値をコード・wrangler.jsoncへ書かないでください。
+
+```sh
+pnpm exec wrangler secret put JWT_SECRET
+```
+
+ローカルではGit管理外の `.env` に `JWT_SECRET` を設定してください。
+既存の `.env` がある場合は上書きせず、テンプレートを参照して不足する設定だけ追記してください。
+`.env` がない場合のみ `.env.template` をコピーして使えます。
+
+```sh
+cp -n .env.template .env
+```
+
+署名鍵の生成例はテンプレート内に記載しています。`JWT_SECRET` は空欄なので、使用前に生成した値を設定してください。
+`.dev.vars` がある場合はそちらが優先され、`.env` は読み込まれません。設定ファイルはどちらかに統一してください。
+`wrangler.jsonc` の `secrets.required` から型生成します。Secretがない／短すぎる場合、JWT発行・検証は503になります。
+設定方法は [Cloudflare Secrets](https://developers.cloudflare.com/workers/configuration/secrets/) を参照してください。
+
+## テスト
+
+```sh
+pnpm test
+pnpm lint
+pnpm format:check
+pnpm exec tsc --noEmit
+```
+
+Node.js 24のSQLiteでマイグレーションとD1 repositoryを実行し、Honoの `app.request()` で登録からログアウトまで検証します。
+署名・有効期限・必須claim・セッション失効、他校へのアクセス、複数所属、入力制約、更新失敗時のロールバック、OpenAPIを確認します。
+本番D1/R2はテストから呼びません。実際のD1／Workers環境での本番疎通は別途実施します。
 
 ## Hono CLI
 

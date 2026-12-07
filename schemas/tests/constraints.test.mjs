@@ -180,7 +180,7 @@ test('担当者: メールとパスワードの境界、一致、空白を改変
   assert.equal(
     s.clientSchema.safeParse({
       id: 1,
-      college_id: 1,
+      name: '担当者',
       email: staff.email,
       password_hash: '',
     }).success,
