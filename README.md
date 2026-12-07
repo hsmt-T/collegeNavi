@@ -19,7 +19,7 @@
 | API 検証 CLI | `@hono/cli` | ルート一覧とリクエストの検証 |
 | 共有バリデーション | Zod 4 | `schemas/` の共有スキーマ定義・型推論 |
 | 開発・CI ランタイム | Node.js 24 | pnpm と開発ツールの実行 |
-| パッケージ管理 | pnpm 10.24.0 | ディレクトリごとの依存関係とロックファイルの管理 |
+| パッケージ管理 | pnpm 12.26.0 | ディレクトリごとの依存関係とロックファイルの管理 |
 | 静的解析 | ESLint 10 / `@eslint/js` / `typescript-eslint` / `globals` | API・Web のコード検査と実行環境のグローバル変数定義 |
 | React 向け静的解析 | `eslint-plugin-react-hooks` / `eslint-plugin-react-refresh` | `web/` の Hooks・React Refresh のルール |
 | コード整形 | Prettier 3 / `eslint-config-prettier` | `api/` の整形と ESLint の競合ルール無効化 |
@@ -38,8 +38,11 @@
 
 ## 開発環境
 
-CI に合わせて Node.js 24 と pnpm 10.24.0 を使用します。
+CI に合わせて Node.js 24 と pnpm 12.26.0 を使用します。
 各ディレクトリは独立した `package.json` とロックファイルを持ちます。
+
+pnpmは利用するOSごとに更新してください。WindowsのPowerShellとWSLでは別々のインストールになります。
+Windows側の古いpnpmから12を起動できない場合は、PowerShellで `npm install -g pnpm@12.26.0` を実行してください。
 
 リポジトリ直下で依存関係をインストールします。
 

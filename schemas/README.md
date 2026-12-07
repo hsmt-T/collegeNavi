@@ -27,7 +27,7 @@ pnpm test
 ## テーブルスキーマ
 
 参照元：[Notion DB設計](https://app.notion.com/p/405dfe8ca82180c8891afcd0717c7708)（2026-11-12確認）。
-ToB（学校側）で必要な6テーブル・40カラムの保存済みレコードを、テーブル名と同名のファイルで定義します。
+ToB（学校側）の7テーブル・42カラムの保存済みレコードを、テーブル名と同名のファイルで定義します。
 カラム名はDB定義どおりの snake_case を使用します。
 
 ```ts
@@ -41,6 +41,7 @@ const college: College = collegeSchema.parse(record)
 | colleges.ts            | collegeSchema           | College           |
 | college_keywords.ts    | collegeKeywordSchema    | CollegeKeyword    |
 | clients.ts             | clientSchema            | Client            |
+| client_colleges.ts     | clientCollegeSchema     | ClientCollege     |
 | events.ts              | eventSchema             | Event             |
 | imgs.ts                | imgSchema               | Img               |
 | college_search_sync.ts | collegeSearchSyncSchema | CollegeSearchSync |
@@ -69,7 +70,8 @@ INTEGERは整数、TEXTは文字列として検証します。全カラムを必
 認証方式と正式なパスワードポリシーの確定後に、APIと合わせて更新してください。
 
 担当者フォームの `school_name`・`staff_name` は画面の入力値です。学校名は次の編集画面に引き継ぎ、
-担当者氏名はメモリー内のみで保持します。`clients` テーブルの列追加は行いません。
+Webの担当者氏名は現時点ではメモリー内のみで保持します。API登録時には `staff_name` を `clients.name` に保存します。
+`clients.college_id` は廃止し、所属を `client_colleges(client_id, college_id)` で管理します。
 学校フォームの `event_title`・`event_date` は任意のイベント下書きで、片方のみの入力は拒否します。
 既存下書きとの互換性のため未指定時は空文字列を補います。DBの日時列や必須条件を確定するものではありません。
 
@@ -110,7 +112,16 @@ INTEGERは整数、TEXTは文字列として検証します。全カラムを必
 
 公開時の必須項目、公開状態の遷移、検索同期の状態遷移・revision間の整合性、
 メールの一意性、画像の実体や所属確認は、今回の単一レコード検証の対象外です。
-DB制約・マイグレーション・APIの保存処理にはまだ適用していません。
+学校の初期DB制約・マイグレーション・APIの保存処理は `api/` に実装しています。本番DBには未適用です。
+
+## 学校向けAPIスキーマ
+
+`school_api.ts` に登録・ログインの入力、担当者の公開レスポンス、学校情報の部分更新と関連情報取得のスキーマを定義します。
+`publicClientSchema` はハッシュを除外します。登録／ログインAPIではメールを小文字化して保存・検索します。
+パスワードの上限は今回ユーザー指定の128文字を維持します。
+`collegeDraftSchema` は初回登録・入力途中を扱うため所在地・分野・都道府県の空文字を許可します。
+`collegePatchSchema` は更新項目1つ以上を要求し、未知のキー・公開状態・IDなどは拒否します。
+`collegeSchema` とWebの掲載準備フォームは引き続き所在地・分野・都道府県の入力を要求します。
 
 `pnpm test` はNode.js 24の標準テスト機能とTypeScript実行機能を使います。
 文字数境界、ID・都道府県・URL、キーワード重複、イベント日時の順序、
