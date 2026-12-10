@@ -922,3 +922,58 @@ test('イベント作成: 開催日をJSTの一日に変換し、日時・公開
     db.sqlite.close()
   }
 })
+
+test('イベント部分更新: 保存済み日時と合成して検証、所属確認と公開状態の更新', async () => {
+  const { db, request, token } = await mediaSetup()
+  try {
+    const event = await (
+      await request('/me/college/events', {
+        method: 'POST',
+        token,
+        body: { title: '説明会', event_date: '2026-12-10' },
+      })
+    ).json()
+    const patch = (body, id = event.id) =>
+      request(`/me/college/events/${id}`, { method: 'PATCH', token, body })
+    assert.equal((await patch({ ends_at: '2026-12-09T15:00:00Z' })).status, 400)
+    assert.equal(
+      (await patch({ starts_at: '2026-12-11T15:00:00Z' })).status,
+      400,
+    )
+    const changed = await patch({
+      event_date: '2027-01-01',
+      title: '新年説明会',
+      publication_status: 'published',
+    })
+    assert.equal(changed.status, 200)
+    const value = await changed.json()
+    assert.equal(value.title, '新年説明会')
+    assert.equal(value.starts_at, '2026-12-31T15:00:00.000Z')
+    assert.equal(value.publication_status, 'published')
+    assert.equal((await patch({ publication_status: 'draft' })).status, 200)
+    for (const body of [
+      {},
+      { title: ' ' },
+      { event_date: '2026-12-10', ends_at: '2026-12-11T00:00:00Z' },
+      { college_id: 2 },
+      { publication_status: 'invalid' },
+    ])
+      assert.equal((await patch(body)).status, 400)
+    db.sqlite.exec(
+      "INSERT INTO events (college_id, title, starts_at, ends_at) VALUES (2, '他校', '2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z')",
+    )
+    assert.equal((await patch({ title: '不正' }, 2)).status, 404)
+    assert.equal((await patch({ title: '不明' }, 999)).status, 404)
+    assert.equal(
+      (
+        await request(`/me/college/events/${event.id}`, {
+          method: 'PATCH',
+          body: { title: '不正' },
+        })
+      ).status,
+      401,
+    )
+  } finally {
+    db.sqlite.close()
+  }
+})

@@ -210,3 +210,5 @@ Hono のルーティング、ミドルウェア、バリデーションなどは
 ## イベントAPI
 
 `POST /me/college/events` は `title`（必須）、`description`（任意）、`publication_status`（draft/published/archived、既定draft）を受け取ります。日時は `event_date`（YYYY-MM-DD）か、タイムゾーン付きの `starts_at` と `ends_at` の組を指定します。混在は拒否します。開催日のみの入力は日本時間の当日00:00から翌日00:00までとし、終了は排他的です。保存値はUTCのISO 8601に正規化します。終了は開始より後でなければなりません。現在の画面の `event_title` はAPIの `title`、`event_date` は同名の入力に対応します。学校が非公開の間もイベント自体の公開状態は保存でき、実際の公開は学校とイベントの両方が公開中の場合だけです。イベント一覧は `GET /me/college` の events に含めます。
+
+`PATCH /me/college/events/:eventId` はイベント入力の一部を更新します。日時の片方だけを変える場合も保存済みのもう片方と組み合わせ、終了が開始より後になることを検証します。`event_date` は開始・終了をまとめて変更します。同時更新で検証対象が変わった場合は409を返すので再取得してください。他校・存在しないイベントは404です。
