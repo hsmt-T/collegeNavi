@@ -12,6 +12,26 @@ export class D1EventRepository implements EventRepository {
   constructor(private readonly database: D1Database) {
     this.db = database.withSession('first-primary')
   }
+  async remove(
+    clientId: number,
+    collegeId: number | undefined,
+    eventId: number,
+  ) {
+    const selected = await new D1CollegeRepository(this.database).selectCollege(
+      clientId,
+      collegeId,
+    )
+    // FKのCASCADEと画像削除トリガーもこの文と一緒にコミットする。
+    const result = await this.db
+      .prepare(
+        `DELETE FROM events WHERE id = ? AND college_id = ?
+      AND EXISTS (SELECT 1 FROM client_colleges WHERE client_id = ? AND college_id = events.college_id)`,
+      )
+      .bind(eventId, selected, clientId)
+      .run()
+    if (!result.meta.changes)
+      throw new AppError(404, 'EVENT_NOT_FOUND', 'イベントがありません。')
+  }
   async patch(
     clientId: number,
     collegeId: number | undefined,

@@ -1,3 +1,4 @@
+import { prepareMedia } from '../media/middleware'
 import { createRoute, type OpenAPIHono } from '@hono/zod-openapi'
 import {
   collegeSelectionSchema,
@@ -80,5 +81,37 @@ export function registerEventRoutes(app: OpenAPIHono<env>) {
         ),
         200,
       ),
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'delete',
+      path: '/me/college/events/{eventId}',
+      tags: ['イベント'],
+      summary: '所属イベントと関連画像を削除',
+      security,
+      middleware: [
+        prepareAuth,
+        authenticate,
+        prepareEvents,
+        prepareMedia,
+      ] as const,
+      request: { params: eventParamsSchema, query: collegeSelectionSchema },
+      responses: {
+        204: {
+          description: '関連画像も削除済み（R2障害時は永続予約から再試行）',
+        },
+        ...errors,
+      },
+    }),
+    async (c) => {
+      await c.var.eventService.remove(
+        c.var.identity.clientId,
+        c.req.valid('query').college_id,
+        c.req.valid('param').eventId,
+      )
+      await c.var.mediaService.cleanup()
+      return c.body(null, 204)
+    },
   )
 }

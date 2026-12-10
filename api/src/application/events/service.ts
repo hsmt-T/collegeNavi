@@ -3,6 +3,9 @@ import type { EventRepository } from '../../domain/events/repository'
 
 export class EventService {
   constructor(private readonly repository: EventRepository) {}
+  remove(clientId: number, collegeId: number | undefined, eventId: number) {
+    return this.repository.remove(clientId, collegeId, eventId)
+  }
   patch(
     clientId: number,
     collegeId: number | undefined,
