@@ -1,3 +1,4 @@
+import { registerEventRoutes } from './presentation/events/routes'
 import { registerMediaRoutes } from './presentation/media/routes'
 import { swaggerUI } from '@hono/swagger-ui'
 import { OpenAPIHono } from '@hono/zod-openapi'
@@ -67,6 +68,7 @@ app.onError((error, c) => {
 registerAuthRoutes(app)
 registerCollegeRoutes(app)
 registerMediaRoutes(app)
+registerEventRoutes(app)
 
 app.get('/health/db', async (c) => {
   const result = await c.env.D1.prepare('SELECT 1 AS connected').first<{

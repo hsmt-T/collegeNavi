@@ -206,3 +206,7 @@ Hono のルーティング、ミドルウェア、バリデーションなどは
 `PATCH /me/college/images/:imageId` はJSONの `alt`・`sort_order` の一方または両方を更新します。空の更新、所有キー・所属・イベントの変更は拒否します。同順位の画像はID順で返します。他校の画像・存在しない画像は404です。
 
 `DELETE /me/college/images/:imageId` は画像レコードを削除し204を返します。DBトリガーが同一トランザクションでR2削除予約を作成し、直後にR2削除を試みます。R2障害中も画像の配信・プレビューは即座に404になり、実体は永続予約から再試行します。DB削除失敗時は画像も削除予約も変更されません。削除済み・他校の画像は404です。
+
+## イベントAPI
+
+`POST /me/college/events` は `title`（必須）、`description`（任意）、`publication_status`（draft/published/archived、既定draft）を受け取ります。日時は `event_date`（YYYY-MM-DD）か、タイムゾーン付きの `starts_at` と `ends_at` の組を指定します。混在は拒否します。開催日のみの入力は日本時間の当日00:00から翌日00:00までとし、終了は排他的です。保存値はUTCのISO 8601に正規化します。終了は開始より後でなければなりません。現在の画面の `event_title` はAPIの `title`、`event_date` は同名の入力に対応します。学校が非公開の間もイベント自体の公開状態は保存でき、実際の公開は学校とイベントの両方が公開中の場合だけです。イベント一覧は `GET /me/college` の events に含めます。

@@ -1,3 +1,4 @@
+import type { EventService } from '../../application/events/service'
 import type { MediaService } from '../../application/media/service'
 import type { Identity } from '../../domain/auth/token-service'
 import type { AuthService } from '../../application/auth/service'
@@ -9,6 +10,7 @@ export type env = {
     authService: AuthService
     collegeService: CollegeService
     mediaService: MediaService
+    eventService: EventService
     identity: Identity
   }
 }

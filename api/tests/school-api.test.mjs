@@ -839,3 +839,86 @@ test('画像削除: DBとR2の削除、他校拒否、R2障害後の再試行と
     db.sqlite.close()
   }
 })
+
+test('イベント作成: 開催日をJSTの一日に変換し、日時・公開状態・所属を検証', async () => {
+  const { db, request, token } = await mediaSetup()
+  try {
+    const create = (body, query = '') =>
+      request(`/me/college/events${query}`, { method: 'POST', token, body })
+    const response = await create({
+      title: ' 説明会 ',
+      event_date: '2026-12-31',
+    })
+    assert.equal(response.status, 201)
+    const event = await response.json()
+    assert.equal(event.title, '説明会')
+    assert.equal(event.starts_at, '2026-12-30T15:00:00.000Z')
+    assert.equal(event.ends_at, '2026-12-31T15:00:00.000Z')
+    assert.equal(event.publication_status, 'draft')
+    const timed = await create({
+      title: '日時指定',
+      starts_at: '2026-12-10T10:00:00+09:00',
+      ends_at: '2026-12-10T11:00:00+09:00',
+      publication_status: 'published',
+    })
+    assert.equal(timed.status, 201)
+    assert.equal((await timed.json()).starts_at, '2026-12-10T01:00:00.000Z')
+    assert.equal(
+      (await (await request('/me/college', { token })).json()).events.length,
+      2,
+    )
+    for (const body of [
+      { title: '' },
+      { title: 'a', event_date: '2026-02-30' },
+      {
+        title: 'a',
+        event_date: '2026-12-10',
+        starts_at: '2026-12-10T00:00:00Z',
+      },
+      {
+        title: 'a',
+        starts_at: '2026-12-10T00:00:00Z',
+        ends_at: '2026-12-10T00:00:00Z',
+      },
+      {
+        title: 'a',
+        starts_at: '2026-12-11T00:00:00Z',
+        ends_at: '2026-12-10T00:00:00Z',
+      },
+      {
+        title: 'a',
+        starts_at: '2026-12-10T00:00:00',
+        ends_at: '2026-12-11T00:00:00',
+      },
+      { title: 'a', event_date: '2026-12-10', publication_status: 'invalid' },
+      { title: 'a', event_date: '2026-12-10', college_id: 2 },
+    ])
+      assert.equal((await create(body)).status, 400)
+    assert.equal(
+      (await create({ title: 'a', event_date: '2026-12-10' }, '?college_id=2'))
+        .status,
+      403,
+    )
+    assert.equal(
+      (
+        await request('/me/college/events', {
+          method: 'POST',
+          body: { title: 'a', event_date: '2026-12-10' },
+        })
+      ).status,
+      401,
+    )
+    db.sqlite.exec('INSERT INTO client_colleges VALUES (1, 2)')
+    assert.equal(
+      (await create({ title: 'a', event_date: '2026-12-10' })).status,
+      409,
+    )
+    assert.equal(
+      (await create({ title: 'a', event_date: '2026-12-10' }, '?college_id=2'))
+        .status,
+      201,
+    )
+  } finally {
+    db.sqlite.close()
+  }
+})
