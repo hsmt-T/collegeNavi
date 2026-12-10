@@ -977,3 +977,64 @@ test('イベント部分更新: 保存済み日時と合成して検証、所属
     db.sqlite.close()
   }
 })
+
+test('イベント削除: 関連画像だけをCASCADE削除し、R2障害でも永続予約を維持', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    const event = await (
+      await request('/me/college/events', {
+        method: 'POST',
+        token,
+        body: { title: '説明会', event_date: '2026-12-10' },
+      })
+    ).json()
+    const collegeImage = await (await upload()).json()
+    const image = await (await upload({ event_id: event.id })).json()
+    const remove = (id) =>
+      request(`/me/college/events/${id}`, { method: 'DELETE', token })
+    db.sqlite.exec(
+      "INSERT INTO events (college_id, title, starts_at, ends_at) VALUES (2, '他校', '2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z')",
+    )
+    assert.equal((await remove(2)).status, 404)
+    assert.equal(
+      (await request(`/me/college/events/${event.id}`, { method: 'DELETE' }))
+        .status,
+      401,
+    )
+    db.sqlite.exec(
+      "CREATE TRIGGER reject_event_image BEFORE DELETE ON imgs BEGIN SELECT RAISE(ABORT, 'failure'); END",
+    )
+    assert.equal((await remove(event.id)).status, 500)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM events').get().n,
+      2,
+    )
+    assert.equal(bindings.R2.objects.size, 2)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      0,
+    )
+    db.sqlite.exec('DROP TRIGGER reject_event_image')
+    bindings.R2.failDelete = true
+    assert.equal((await remove(event.id)).status, 204)
+    assert.equal((await request(image.preview_url, { token })).status, 404)
+    assert.equal(
+      (await request(collegeImage.preview_url, { token })).status,
+      200,
+    )
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      1,
+    )
+    bindings.R2.failDelete = false
+    await request('/me/college', { token })
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.ok(bindings.R2.objects.has(collegeImage.key))
+    assert.equal((await remove(event.id)).status, 404)
+    const detail = await (await request('/me/college', { token })).json()
+    assert.equal(detail.events.length, 0)
+    assert.equal(detail.images.length, 1)
+  } finally {
+    db.sqlite.close()
+  }
+})

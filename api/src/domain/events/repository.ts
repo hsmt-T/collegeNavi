@@ -1,6 +1,11 @@
 import type { Event, EventCreate, EventPatch } from '@collegenavi/schemas'
 
 export interface EventRepository {
+  remove(
+    clientId: number,
+    collegeId: number | undefined,
+    eventId: number,
+  ): Promise<void>
   patch(
     clientId: number,
     collegeId: number | undefined,
