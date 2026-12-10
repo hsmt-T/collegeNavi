@@ -18,6 +18,11 @@ export interface MediaRepository {
     imageId: number,
     patch: ImagePatch,
   ): Promise<Img>
+  remove(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+  ): Promise<void>
   stage(key: string): Promise<void>
   create(
     clientId: number,

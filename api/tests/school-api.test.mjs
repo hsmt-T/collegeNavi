@@ -792,3 +792,50 @@ test('画像部分更新: altと表示順だけ変更し、他校・空更新・
     db.sqlite.close()
   }
 })
+
+test('画像削除: DBとR2の削除、他校拒否、R2障害後の再試行とDB障害の巻き戻し', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    const image = await (await upload()).json()
+    const remove = (id) =>
+      request(`/me/college/images/${id}`, { method: 'DELETE', token })
+    db.sqlite.exec("INSERT INTO imgs (key, college_id) VALUES ('other', 2)")
+    assert.equal((await remove(2)).status, 404)
+    assert.equal(
+      (await request(`/me/college/images/${image.id}`, { method: 'DELETE' }))
+        .status,
+      401,
+    )
+    db.sqlite.exec(
+      "CREATE TRIGGER reject_delete BEFORE DELETE ON imgs BEGIN SELECT RAISE(ABORT, 'failure'); END",
+    )
+    assert.equal((await remove(image.id)).status, 500)
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      0,
+    )
+    db.sqlite.exec('DROP TRIGGER reject_delete')
+    bindings.R2.failDelete = true
+    assert.equal((await remove(image.id)).status, 204)
+    assert.equal((await request(image.preview_url, { token })).status, 404)
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      1,
+    )
+    bindings.R2.failDelete = false
+    await request('/me/college', { token })
+    assert.equal(bindings.R2.objects.size, 0)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      0,
+    )
+    assert.equal((await remove(image.id)).status, 404)
+    const second = await (await upload()).json()
+    assert.equal((await remove(second.id)).status, 204)
+    assert.equal(bindings.R2.objects.size, 0)
+  } finally {
+    db.sqlite.close()
+  }
+})
