@@ -18,7 +18,10 @@ export const loginRequestSchema = z.strictObject({
   password: passwordSchema,
 })
 export const publicClientSchema = clientSchema.omit({ password_hash: true })
-export const collegeSummarySchema = collegeSchema.pick({ id: true, name: true })
+export const collegeSummarySchema = collegeSchema.pick({
+  id: true,
+  name: true,
+})
 export const meResponseSchema = z.object({
   client: publicClientSchema,
   colleges: z.array(collegeSummarySchema),
@@ -61,7 +64,9 @@ export const collegeSelectionSchema = z.object({
 export const collegeDetailSchema = z.object({
   college: collegeDraftSchema,
   keywords: collegeKeywordsSchema,
-  images: z.array(imgSchema),
+  images: z.array(
+    imgSchema.extend({ url: z.string(), preview_url: z.string() }),
+  ),
   events: z.array(eventSchema),
 })
 export const apiErrorSchema = z.object({
@@ -71,3 +76,28 @@ export type CollegePatch = z.infer<typeof collegePatchSchema>
 export type CollegeDetail = z.infer<typeof collegeDetailSchema>
 export type MeResponse = z.infer<typeof meResponseSchema>
 export type RegisterRequest = z.infer<typeof registerRequestSchema>
+
+export const imageUploadSchema = z.strictObject({
+  file: z
+    .file()
+    .min(1)
+    .max(5 * 1024 * 1024)
+    .mime(['image/jpeg', 'image/png', 'image/webp']),
+  alt: imgSchema.shape.alt.default(''),
+  sort_order: z.coerce.number().int().nonnegative().default(0),
+  event_id: z.coerce.number().int().positive().optional(),
+})
+export const imageResourceSchema = imgSchema.extend({
+  url: z.string(),
+  preview_url: z.string(),
+})
+export const imageParamsSchema = z.object({
+  imageId: z.coerce.number().int().positive(),
+})
+export function imageResource(image: z.infer<typeof imgSchema>) {
+  return {
+    ...image,
+    url: `/images/${image.id}`,
+    preview_url: `/me/college/images/${image.id}?college_id=${image.college_id}`,
+  }
+}

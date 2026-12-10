@@ -1,4 +1,9 @@
-import { collegeDetailSchema, type CollegePatch } from '@collegenavi/schemas'
+import {
+  collegeDetailSchema,
+  imageResource,
+  imgSchema,
+  type CollegePatch,
+} from '@collegenavi/schemas'
 import { AppError } from '../../domain/errors'
 import type { CollegeRepository } from '../../domain/college/repository'
 
@@ -8,7 +13,7 @@ export class D1CollegeRepository implements CollegeRepository {
     // 認証・ログアウト直後に古いレプリカの状態を読まない。
     this.db = database.withSession('first-primary')
   }
-  private async selectCollege(clientId: number, collegeId?: number) {
+  async selectCollege(clientId: number, collegeId?: number) {
     const { results } = await this.db
       .prepare(
         'SELECT college_id FROM client_colleges WHERE client_id = ? ORDER BY college_id',
@@ -69,7 +74,9 @@ export class D1CollegeRepository implements CollegeRepository {
       keywords: results[1].results.map(
         (row) => (row as { keyword: string }).keyword,
       ),
-      images: results[2].results,
+      images: results[2].results.map((row) =>
+        imageResource(imgSchema.parse(row)),
+      ),
       events: results[3].results,
     })
   }
