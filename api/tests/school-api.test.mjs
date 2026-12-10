@@ -753,3 +753,42 @@ test('画像保存失敗: R2・DB・補償削除障害を永続予約から復�
     db.sqlite.close()
   }
 })
+
+test('画像部分更新: altと表示順だけ変更し、他校・空更新・不正入力を拒否', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    const image = await (await upload()).json()
+    const patch = (body, id = image.id) =>
+      request(`/me/college/images/${id}`, { method: 'PATCH', token, body })
+    const updated = await patch({ alt: '新しい説明', sort_order: 2 })
+    assert.equal(updated.status, 200)
+    assert.equal((await updated.json()).alt, '新しい説明')
+    assert.equal((await patch({ alt: '' })).status, 200)
+    assert.equal((await (await patch({ sort_order: 0 })).json()).sort_order, 0)
+    assert.equal(bindings.R2.objects.size, 1)
+    for (const body of [
+      {},
+      { alt: 'x'.repeat(301) },
+      { sort_order: -1 },
+      { sort_order: 1.5 },
+      { key: 'hijack' },
+      { event_id: 1 },
+    ])
+      assert.equal((await patch(body)).status, 400)
+    db.sqlite.exec("INSERT INTO imgs (key, college_id) VALUES ('other', 2)")
+    assert.equal((await patch({ alt: '不正' }, 2)).status, 404)
+    assert.equal((await patch({ alt: '不明' }, 999)).status, 404)
+    assert.equal((await patch({ alt: '不正' }, 'invalid')).status, 400)
+    assert.equal(
+      (
+        await request(`/me/college/images/${image.id}`, {
+          method: 'PATCH',
+          body: { alt: '不正' },
+        })
+      ).status,
+      401,
+    )
+  } finally {
+    db.sqlite.close()
+  }
+})

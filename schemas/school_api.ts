@@ -101,3 +101,13 @@ export function imageResource(image: z.infer<typeof imgSchema>) {
     preview_url: `/me/college/images/${image.id}?college_id=${image.college_id}`,
   }
 }
+
+export const imagePatchSchema = imgSchema
+  .pick({ alt: true, sort_order: true })
+  .partial()
+  .strict()
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    '更新する項目を指定してください。',
+  )
+export type ImagePatch = z.infer<typeof imagePatchSchema>
