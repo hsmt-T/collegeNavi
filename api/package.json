@@ -4,6 +4,7 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "test": "node --experimental-transform-types tests/school-api.test.mjs",
+    "test:cli": "node tests/hono-batch.mjs && hono batch tests/hono-cases.jsonl tests/hono-app.mjs --no-bindings --compact",
     "lint": "eslint . --max-warnings 0",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

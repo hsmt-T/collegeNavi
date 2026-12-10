@@ -186,3 +186,8 @@ export const eventPatchSchema = eventInputFields
         }),
   }))
 export type EventPatch = z.output<typeof eventPatchSchema>
+
+export const collegePublicationSchema = z.strictObject({
+  publication_status: z.enum(['draft', 'published']),
+})
+export type CollegePublication = z.infer<typeof collegePublicationSchema>

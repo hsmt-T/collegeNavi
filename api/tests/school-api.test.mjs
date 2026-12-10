@@ -1,8 +1,7 @@
+import { TestD1, TestR2, TestSearch } from './fixtures.mjs'
 import { Buffer } from 'node:buffer'
 import assert from 'node:assert/strict'
-import { readFileSync, readdirSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
 
 const root = new URL('../../', import.meta.url).href
@@ -25,61 +24,7 @@ const { ScryptPasswordHasher } = await import('../src/infra/auth/password.ts')
 const secret = 'test-only-secret-for-school-api-32-bytes-minimum'
 
 // 実際のSQLiteで、D1のprepare / batch（トランザクション）/ sessionを再現する。
-class TestD1 {
-  constructor() {
-    this.sqlite = new DatabaseSync(':memory:')
-    this.sqlite.exec('PRAGMA foreign_keys = ON')
-    const migrations = new URL('../migrations/', import.meta.url)
-    for (const file of readdirSync(migrations)
-      .filter((file) => file.endsWith('.sql'))
-      .sort())
-      this.sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'))
-  }
-  withSession() {
-    return this
-  }
-  prepare(sql) {
-    const db = this.sqlite
-    let values = []
-    const execute = () => {
-      const statement = db.prepare(sql)
-      const results = statement.columns().length ? statement.all(...values) : []
-      let changes = 0
-      if (!statement.columns().length)
-        changes = Number(statement.run(...values).changes)
-      else if (/^\s*(INSERT|UPDATE|DELETE)/i.test(sql))
-        changes = Number(db.prepare('SELECT changes() AS n').get().n)
-      return { success: true, results, meta: { changes } }
-    }
-    return {
-      bind(...args) {
-        values = args
-        return this
-      },
-      execute,
-      async first() {
-        return execute().results[0] ?? null
-      },
-      async all() {
-        return execute()
-      },
-      async run() {
-        return execute()
-      },
-    }
-  }
-  async batch(statements) {
-    this.sqlite.exec('BEGIN')
-    try {
-      const results = statements.map((statement) => statement.execute())
-      this.sqlite.exec('COMMIT')
-      return results
-    } catch (error) {
-      this.sqlite.exec('ROLLBACK')
-      throw error
-    }
-  }
-}
+
 function setup() {
   const db = new TestD1()
   const bindings = { D1: db, R2: new TestR2(), JWT_SECRET: secret }
@@ -545,7 +490,7 @@ test('ログアウトは現在のセッションだけ失効し、他端末と�
   }
 })
 
-test('OpenAPIは6本の業務APIとBearer認証を公開し、既存ルートを維持', async () => {
+test('OpenAPIは追加7本を含む業務APIとBearer認証を公開し、既存ルートを維持', async () => {
   const { db, request } = setup()
   try {
     const spec = await (await request('/openapi.json')).json()
@@ -556,6 +501,13 @@ test('OpenAPIは6本の業務APIとBearer認証を公開し、既存ルートを
       ['/me', 'get'],
       ['/me/college', 'get'],
       ['/me/college', 'patch'],
+      ['/me/college/images', 'post'],
+      ['/me/college/images/{imageId}', 'patch'],
+      ['/me/college/images/{imageId}', 'delete'],
+      ['/me/college/events', 'post'],
+      ['/me/college/events/{eventId}', 'patch'],
+      ['/me/college/events/{eventId}', 'delete'],
+      ['/me/college/publication', 'put'],
     ]) {
       assert.ok(spec.paths[path][method])
     }
@@ -570,33 +522,10 @@ test('OpenAPIは6本の業務APIとBearer認証を公開し、既存ルートを
   }
 })
 
-class TestR2 {
-  objects = new Map()
-  failPut = false
-  failDelete = false
-  async put(key, bytes, options) {
-    if (this.failPut) throw new Error('put failure')
-    this.objects.set(key, { bytes, options })
-    return { key }
-  }
-  async get(key) {
-    const value = this.objects.get(key)
-    return value
-      ? {
-          body: new Blob([value.bytes]).stream(),
-          httpMetadata: value.options.httpMetadata,
-        }
-      : null
-  }
-  async delete(key) {
-    if (this.failDelete) throw new Error('delete failure')
-    this.objects.delete(key)
-  }
-}
 async function mediaSetup() {
   const context = setup()
   context.db.sqlite.exec(
-    "INSERT INTO colleges (name) VALUES ('学校'), ('他校'); INSERT INTO clients (name, email, password_hash) VALUES ('担当', 'test@example.com', 'unused'); INSERT INTO client_colleges VALUES (1, 1)",
+    "INSERT INTO colleges (name) VALUES ('学校'), ('他校'); INSERT INTO clients (name, email, password_hash) VALUES ('担当', 'test@example.com', 'unused'); INSERT INTO client_colleges VALUES (1, 1); INSERT INTO college_contracts (college_id, status, starts_at, ends_at) VALUES (1, 'active', '2020-01-01T00:00:00Z', '2099-01-01T00:00:00Z')",
   )
   const now = Math.floor(Date.now() / 1000)
   context.db.sqlite
@@ -1034,6 +963,268 @@ test('イベント削除: 関連画像だけをCASCADE削除し、R2障害でも
     const detail = await (await request('/me/college', { token })).json()
     assert.equal(detail.events.length, 0)
     assert.equal(detail.images.length, 1)
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('公開処理: 必須項目・契約期間・所属・冪等性・非公開時のイベント維持', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  const index = new TestSearch()
+  bindings.AI = index
+  bindings.VECTORIZE = index
+  try {
+    const publish = (status = 'published', query = '') =>
+      request(`/me/college/publication${query}`, {
+        method: 'PUT',
+        token,
+        body: { publication_status: status },
+      })
+    assert.equal((await publish()).status, 409)
+    await request('/me/college', {
+      method: 'PATCH',
+      token,
+      body: {
+        location: '東京都',
+        field: '工学',
+        prefecture_code: '13',
+        keywords: ['AI'],
+      },
+    })
+    db.sqlite.exec("UPDATE college_contracts SET status = 'cancelled'")
+    assert.equal((await publish()).status, 409)
+    db.sqlite.exec(
+      "UPDATE college_contracts SET status = 'active', starts_at = '2098-01-01T00:00:00Z'",
+    )
+    assert.equal((await publish()).status, 409)
+    db.sqlite.exec(
+      "UPDATE college_contracts SET starts_at = '2020-01-01T00:00:00Z', ends_at = '2021-01-01T00:00:00Z'",
+    )
+    assert.equal((await publish()).status, 409)
+    db.sqlite.exec(
+      "UPDATE college_contracts SET ends_at = '2099-01-01T00:00:00Z'",
+    )
+    assert.equal((await publish('published', '?college_id=2')).status, 403)
+    assert.equal((await publish('archived')).status, 400)
+    assert.equal(
+      (
+        await request('/me/college/publication', {
+          method: 'PUT',
+          body: { publication_status: 'published' },
+        })
+      ).status,
+      401,
+    )
+    const published = await publish()
+    assert.equal(published.status, 200)
+    const detail = await published.json()
+    assert.equal(detail.college.publication_status, 'published')
+    const revision = detail.college.search_revision
+    assert.equal(
+      (await (await publish()).json()).college.search_revision,
+      revision,
+    )
+    await request('/me/college', { token })
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'ready',
+    )
+    assert.equal(index.vectors.size, 1)
+    const event = await (
+      await request('/me/college/events', {
+        method: 'POST',
+        token,
+        body: {
+          title: '公開説明会',
+          event_date: '2027-01-01',
+          publication_status: 'published',
+        },
+      })
+    ).json()
+    const image = await (await upload({ event_id: event.id })).json()
+    assert.equal((await request(image.url)).status, 200)
+    const hidden = await publish('draft')
+    assert.equal(hidden.status, 200)
+    assert.equal(
+      (await hidden.json()).events[0].publication_status,
+      'published',
+    )
+    assert.equal((await request(image.url)).status, 404)
+    assert.equal(index.vectors.size, 0)
+    assert.equal((await publish('draft')).status, 200)
+    await publish()
+    assert.equal((await request(image.url)).status, 200)
+    db.sqlite.exec("UPDATE college_contracts SET status = 'cancelled'")
+    assert.equal((await request(image.url)).status, 404)
+    assert.equal((await request(image.preview_url, { token })).status, 200)
+    await request('/me/college', { token })
+    assert.equal(index.vectors.size, 0)
+    // 契約なしでも非公開に戻せる。
+    assert.equal((await publish('draft')).status, 200)
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('公開と検索同期: 外部障害で公開を巻き戻さず再試行、非同期受付をreadyと区別', async () => {
+  const { db, bindings, request, token } = await mediaSetup()
+  const index = new TestSearch()
+  bindings.AI = index
+  bindings.VECTORIZE = index
+  try {
+    await request('/me/college', {
+      method: 'PATCH',
+      token,
+      body: {
+        location: '東京',
+        field: '工学',
+        prefecture_code: '13',
+        keywords: ['AI'],
+      },
+    })
+    index.fail = true
+    const response = await request('/me/college/publication', {
+      method: 'PUT',
+      token,
+      body: { publication_status: 'published' },
+    })
+    assert.equal(response.status, 200)
+    assert.equal(
+      db.sqlite
+        .prepare('SELECT publication_status FROM colleges WHERE id = 1')
+        .get().publication_status,
+      'published',
+    )
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'failed',
+    )
+    index.fail = false
+    index.defer = true
+    db.sqlite.exec(
+      "UPDATE college_search_sync SET updated_at = '2020-01-01T00:00:00Z'",
+    )
+    await request('/me/college', { token })
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'submitted',
+    )
+    assert.equal(index.vectors.size, 0)
+    const calls = index.aiCalls
+    await request('/me/college', { token })
+    assert.equal(index.aiCalls, calls)
+    index.flush()
+    await request('/me/college', { token })
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'ready',
+    )
+    assert.equal(index.vectors.size, 1)
+    await request('/me/college/publication', {
+      method: 'PUT',
+      token,
+      body: { publication_status: 'draft' },
+    })
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'deleting',
+    )
+    index.flush()
+    await request('/me/college', { token })
+    assert.equal(
+      db.sqlite.prepare('SELECT status FROM college_search_sync').get().status,
+      'ready',
+    )
+    assert.equal(index.vectors.size, 0)
+    // 遅延した旧revisionのupsertも、保持したキー台帳から再度削除できる。
+    index.vectors.set('1:2', { id: '1:2', metadata: { search_revision: 2 } })
+    index.defer = false
+    await request('/me/college', { token })
+    assert.equal(index.vectors.size, 0)
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('公開DBトランザクション: 同期予約が失敗すれば公開状態とrevisionも巻き戻す', async () => {
+  const { db, request, token } = await mediaSetup()
+  try {
+    await request('/me/college', {
+      method: 'PATCH',
+      token,
+      body: { location: '東京', field: '工学', prefecture_code: '13' },
+    })
+    const before = db.sqlite
+      .prepare('SELECT search_revision FROM colleges WHERE id = 1')
+      .get().search_revision
+    db.sqlite.exec(
+      "CREATE TRIGGER reject_sync BEFORE UPDATE ON college_search_sync BEGIN SELECT RAISE(ABORT, 'failure'); END",
+    )
+    assert.equal(
+      (
+        await request('/me/college/publication', {
+          method: 'PUT',
+          token,
+          body: { publication_status: 'published' },
+        })
+      ).status,
+      500,
+    )
+    const after = db.sqlite.prepare('SELECT * FROM colleges WHERE id = 1').get()
+    assert.equal(after.publication_status, 'draft')
+    assert.equal(after.search_revision, before)
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('R2補償: DBコミット後の応答喪失でも保存済み画像の実体を削除しない', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    const batch = db.batch.bind(db)
+    let loseResponse = true
+    db.batch = async (statements) => {
+      const results = await batch(statements)
+      if (loseResponse && results[0].results[0]?.key) {
+        loseResponse = false
+        throw new Error('response lost after commit')
+      }
+      return results
+    }
+    assert.equal((await upload()).status, 500)
+    const detail = await (await request('/me/college', { token })).json()
+    assert.equal(detail.images.length, 1)
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.equal(
+      (await request(detail.images[0].preview_url, { token })).status,
+      200,
+    )
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('検索同期: 古いrevisionの処理が新しいrevisionのベクトルを削除しない', async () => {
+  const { D1SearchRepository } =
+    await import('../src/infra/d1/search-repository.ts')
+  const { db } = await mediaSetup()
+  try {
+    db.sqlite.exec(
+      "INSERT INTO college_search_vectors (college_id, revision, vector_id) VALUES (1, 1, '1:1'), (1, 2, '1:2'), (1, 3, '1:3')",
+    )
+    const repository = new D1SearchRepository(db)
+    const task = {
+      collegeId: 1,
+      revision: 2,
+      keywords: [],
+      prefecture: '13',
+      published: false,
+      schoolStatus: 'draft',
+      status: 'deleting',
+      updatedAt: new Date().toISOString(),
+    }
+    assert.deepEqual(await repository.obsolete(task), ['1:1', '1:2'])
+    assert.deepEqual(await repository.obsolete(task, '1:2'), ['1:1'])
   } finally {
     db.sqlite.close()
   }
