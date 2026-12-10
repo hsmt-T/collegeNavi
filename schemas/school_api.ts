@@ -159,3 +159,30 @@ export type EventCreate = z.output<typeof eventCreateSchema>
 export const eventParamsSchema = z.object({
   eventId: z.coerce.number().int().positive(),
 })
+
+export const eventPatchSchema = eventInputFields
+  .strict()
+  .refine(
+    (value) => Object.keys(value).length > 0,
+    '更新する項目を指定してください。',
+  )
+  .refine(
+    (value) =>
+      value.event_date === undefined ||
+      (value.starts_at === undefined && value.ends_at === undefined),
+    '開催日と開始・終了日時は混在できません。',
+  )
+  .transform(({ event_date, starts_at, ends_at, ...rest }) => ({
+    ...rest,
+    ...(event_date
+      ? eventDateRange(event_date)
+      : {
+          ...(starts_at === undefined
+            ? {}
+            : { starts_at: new Date(starts_at).toISOString() }),
+          ...(ends_at === undefined
+            ? {}
+            : { ends_at: new Date(ends_at).toISOString() }),
+        }),
+  }))
+export type EventPatch = z.output<typeof eventPatchSchema>

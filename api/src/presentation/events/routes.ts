@@ -3,6 +3,8 @@ import {
   collegeSelectionSchema,
   eventCreateSchema,
   eventSchema,
+  eventPatchSchema,
+  eventParamsSchema,
 } from '@collegenavi/schemas'
 import type { env } from '../../infra/cloudflare/env'
 import { prepareAuth, authenticate } from '../auth/middleware'
@@ -41,6 +43,42 @@ export function registerEventRoutes(app: OpenAPIHono<env>) {
           c.req.valid('json'),
         ),
         201,
+      ),
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/me/college/events/{eventId}',
+      tags: ['イベント'],
+      summary: '所属学校のイベントを更新',
+      security,
+      middleware: [prepareAuth, authenticate, prepareEvents] as const,
+      request: {
+        params: eventParamsSchema,
+        query: collegeSelectionSchema,
+        body: {
+          required: true,
+          content: { 'application/json': { schema: eventPatchSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: '更新したイベント',
+          content: { 'application/json': { schema: eventSchema } },
+        },
+        ...errors,
+      },
+    }),
+    async (c) =>
+      c.json(
+        await c.var.eventService.patch(
+          c.var.identity.clientId,
+          c.req.valid('query').college_id,
+          c.req.valid('param').eventId,
+          c.req.valid('json'),
+        ),
+        200,
       ),
   )
 }
