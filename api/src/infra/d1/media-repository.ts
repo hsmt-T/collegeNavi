@@ -1,3 +1,4 @@
+import { activeContractSql } from './publication'
 import { imgSchema, type ImagePatch } from '@collegenavi/schemas'
 import type { ImageInput, MediaRepository } from '../../domain/media/repository'
 import { AppError } from '../../domain/errors'
@@ -116,7 +117,7 @@ export class D1MediaRepository implements MediaRepository {
         `SELECT imgs.* FROM imgs JOIN colleges ON colleges.id = imgs.college_id
       WHERE imgs.id = ? AND ${
         selected === undefined
-          ? "colleges.publication_status = 'published' AND (imgs.event_id IS NULL OR EXISTS (SELECT 1 FROM events WHERE id = imgs.event_id AND publication_status = 'published'))"
+          ? `colleges.publication_status = 'published' AND ${activeContractSql} AND (imgs.event_id IS NULL OR EXISTS (SELECT 1 FROM events WHERE id = imgs.event_id AND publication_status = 'published'))`
           : 'imgs.college_id = ? AND EXISTS (SELECT 1 FROM client_colleges WHERE client_id = ? AND college_id = imgs.college_id)'
       }`,
       )

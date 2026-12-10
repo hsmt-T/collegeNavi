@@ -32,3 +32,7 @@ lerna-debug.log*
 
 # misc
 .DS_Store
+
+/tests/hono-cases.jsonl
+
+/tests/hono-state.json

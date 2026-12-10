@@ -1,8 +1,10 @@
+import { activeContractSql } from './publication'
 import {
   collegeDetailSchema,
   imageResource,
   imgSchema,
   type CollegePatch,
+  type CollegePublication,
 } from '@collegenavi/schemas'
 import { AppError } from '../../domain/errors'
 import type { CollegeRepository } from '../../domain/college/repository'
@@ -79,6 +81,42 @@ export class D1CollegeRepository implements CollegeRepository {
       ),
       events: results[3].results,
     })
+  }
+  async publish(
+    clientId: number,
+    collegeId: number | undefined,
+    input: CollegePublication,
+  ) {
+    const selected = await this.selectCollege(clientId, collegeId)
+    const status = input.publication_status
+    const allowed = `EXISTS (SELECT 1 FROM client_colleges WHERE client_id = ? AND college_id = colleges.id)
+      AND (? = 'draft' OR (length(trim(name)) > 0 AND length(trim(location)) > 0 AND length(trim(field)) > 0
+      AND prefecture_code BETWEEN '01' AND '47' AND prefecture_code GLOB '[0-4][0-9]' AND ${activeContractSql}))`
+    const results = await this.db.batch([
+      this.db
+        .prepare(
+          `UPDATE colleges SET search_revision = search_revision + CASE WHEN publication_status <> ? THEN 1 ELSE 0 END,
+        publication_status = ? WHERE id = ? AND ${allowed} RETURNING id`,
+        )
+        .bind(status, status, selected, clientId, status),
+      this.db
+        .prepare(
+          `INSERT INTO college_search_sync (college_id, desired_revision, index_version, status, updated_at)
+        SELECT id, search_revision, 'keywords-v1', CASE WHEN publication_status = 'published' THEN 'pending' ELSE 'deleting' END, ? FROM colleges
+        WHERE id = ? AND publication_status = ? AND ${allowed}
+        ON CONFLICT(college_id) DO UPDATE SET desired_revision = excluded.desired_revision,
+          status = excluded.status, attempt_count = 0, last_error = NULL, mutation_id = NULL, updated_at = excluded.updated_at
+        WHERE desired_revision <> excluded.desired_revision`,
+        )
+        .bind(new Date().toISOString(), selected, status, clientId, status),
+    ])
+    if (!results[0].results.length)
+      throw new AppError(
+        409,
+        'PUBLICATION_REQUIREMENTS_NOT_MET',
+        '公開には学校名・所在地・分野・都道府県と有効な契約が必要です。',
+      )
+    return this.getCollege(clientId, selected)
   }
   async patchCollege(
     clientId: number,

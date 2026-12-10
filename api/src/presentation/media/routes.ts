@@ -136,6 +136,8 @@ export function registerMediaRoutes(app: OpenAPIHono<env>) {
           description: '画像バイナリ',
           content: {
             'image/png': { schema: { type: 'string', format: 'binary' } },
+            'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+            'image/webp': { schema: { type: 'string', format: 'binary' } },
           },
         },
         ...errors,
@@ -167,6 +169,8 @@ export function registerMediaRoutes(app: OpenAPIHono<env>) {
           description: '画像バイナリ',
           content: {
             'image/png': { schema: { type: 'string', format: 'binary' } },
+            'image/jpeg': { schema: { type: 'string', format: 'binary' } },
+            'image/webp': { schema: { type: 'string', format: 'binary' } },
           },
         },
         ...errors,
