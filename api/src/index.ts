@@ -1,3 +1,4 @@
+import { registerMediaRoutes } from './presentation/media/routes'
 import { swaggerUI } from '@hono/swagger-ui'
 import { OpenAPIHono } from '@hono/zod-openapi'
 import type { env } from './infra/cloudflare/env'
@@ -23,21 +24,23 @@ const app = new OpenAPIHono<env>({
       )
   },
 })
-app.use(
-  '*',
+app.use('*', async (c, next) =>
   bodyLimit({
-    maxSize: 64 * 1024,
+    maxSize:
+      c.req.method === 'POST' && c.req.path === '/me/college/images'
+        ? 5 * 1024 * 1024 + 64 * 1024
+        : 64 * 1024,
     onError: (c) =>
       c.json(
         {
           error: {
             code: 'PAYLOAD_TOO_LARGE',
-            message: 'リクエストは64KB以内にしてください。',
+            message: 'リクエストのサイズ上限を超えています。',
           },
         },
         413,
       ),
-  }),
+  })(c, next),
 )
 app.onError((error, c) => {
   if (error instanceof AppError)
@@ -63,6 +66,7 @@ app.onError((error, c) => {
 })
 registerAuthRoutes(app)
 registerCollegeRoutes(app)
+registerMediaRoutes(app)
 
 app.get('/health/db', async (c) => {
   const result = await c.env.D1.prepare('SELECT 1 AS connected').first<{

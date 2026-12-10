@@ -1,5 +1,6 @@
+import { Buffer } from 'node:buffer'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { DatabaseSync } from 'node:sqlite'
 import { test } from 'node:test'
@@ -28,12 +29,11 @@ class TestD1 {
   constructor() {
     this.sqlite = new DatabaseSync(':memory:')
     this.sqlite.exec('PRAGMA foreign_keys = ON')
-    this.sqlite.exec(
-      readFileSync(
-        new URL('../migrations/0001_school_auth.sql', import.meta.url),
-        'utf8',
-      ),
-    )
+    const migrations = new URL('../migrations/', import.meta.url)
+    for (const file of readdirSync(migrations)
+      .filter((file) => file.endsWith('.sql'))
+      .sort())
+      this.sqlite.exec(readFileSync(new URL(file, migrations), 'utf8'))
   }
   withSession() {
     return this
@@ -82,7 +82,7 @@ class TestD1 {
 }
 function setup() {
   const db = new TestD1()
-  const bindings = { D1: db, JWT_SECRET: secret }
+  const bindings = { D1: db, R2: new TestR2(), JWT_SECRET: secret }
   const request = (
     path,
     { method = 'GET', body, token, raw, headers = {} } = {},
@@ -565,6 +565,190 @@ test('OpenAPIは6本の業務APIとBearer認証を公開し、既存ルートを
     assert.deepEqual(await (await request('/health/db')).json(), {
       connected: 1,
     })
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+class TestR2 {
+  objects = new Map()
+  failPut = false
+  failDelete = false
+  async put(key, bytes, options) {
+    if (this.failPut) throw new Error('put failure')
+    this.objects.set(key, { bytes, options })
+    return { key }
+  }
+  async get(key) {
+    const value = this.objects.get(key)
+    return value
+      ? {
+          body: new Blob([value.bytes]).stream(),
+          httpMetadata: value.options.httpMetadata,
+        }
+      : null
+  }
+  async delete(key) {
+    if (this.failDelete) throw new Error('delete failure')
+    this.objects.delete(key)
+  }
+}
+async function mediaSetup() {
+  const context = setup()
+  context.db.sqlite.exec(
+    "INSERT INTO colleges (name) VALUES ('学校'), ('他校'); INSERT INTO clients (name, email, password_hash) VALUES ('担当', 'test@example.com', 'unused'); INSERT INTO client_colleges VALUES (1, 1)",
+  )
+  const now = Math.floor(Date.now() / 1000)
+  context.db.sqlite
+    .prepare('INSERT INTO auth_sessions VALUES (?, 1, ?)')
+    .run('media-test', now + 3600)
+  context.token = await sign(
+    {
+      sub: '1',
+      jti: 'media-test',
+      iat: now,
+      exp: now + 3600,
+      iss: 'collegenavi-api',
+      aud: 'collegenavi-school',
+    },
+    secret,
+    'HS256',
+  )
+  context.upload = (fields = {}, file = pngFile(), token = context.token) => {
+    const form = new FormData()
+    form.append('file', file)
+    for (const [key, value] of Object.entries(fields))
+      form.append(key, String(value))
+    return app.request(
+      '/me/college/images',
+      {
+        method: 'POST',
+        body: form,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      },
+      context.bindings,
+    )
+  }
+  return context
+}
+function pngFile() {
+  return new File(
+    [
+      Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/ZkAAAAASUVORK5CYII=',
+        'base64',
+      ),
+    ],
+    'test.png',
+    { type: 'image/png' },
+  )
+}
+
+test('画像保存: 所属・形式・サイズ、プレビューと公開判定', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    assert.equal((await upload({}, pngFile(), '')).status, 401)
+    const response = await upload({ alt: ' 校舎 ', sort_order: 3 })
+    assert.equal(response.status, 201)
+    const image = await response.json()
+    assert.equal(image.alt, '校舎')
+    assert.equal(image.sort_order, 3)
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.equal((await request(image.url)).status, 404)
+    const preview = await request(image.preview_url, { token })
+    assert.equal(preview.status, 200)
+    assert.equal(preview.headers.get('Content-Type'), 'image/png')
+    assert.deepEqual(
+      Buffer.from(await preview.arrayBuffer()),
+      Buffer.from(await pngFile().arrayBuffer()),
+    )
+    assert.equal(
+      (await request(`/me/college/images/${image.id}?college_id=2`, { token }))
+        .status,
+      403,
+    )
+    db.sqlite.exec(
+      "UPDATE colleges SET publication_status = 'published' WHERE id = 1",
+    )
+    assert.equal((await request(image.url)).status, 200)
+    db.sqlite.exec(
+      "INSERT INTO events (college_id, title, starts_at, ends_at) VALUES (1, '説明会', '2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z'), (2, '他校', '2026-12-10T00:00:00Z', '2026-12-11T00:00:00Z')",
+    )
+    assert.equal((await upload({ event_id: 2 })).status, 404)
+    const eventImage = await (await upload({ event_id: 1 })).json()
+    assert.equal((await request(eventImage.url)).status, 404)
+    db.sqlite.exec(
+      "UPDATE events SET publication_status = 'published' WHERE id = 1",
+    )
+    assert.equal((await request(eventImage.url)).status, 200)
+    for (const file of [
+      new File(['fake'], 'fake.png', { type: 'image/png' }),
+      new File(['<svg/>'], 'a.svg', { type: 'image/svg+xml' }),
+      new File([], 'empty.png', { type: 'image/png' }),
+      new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'large.png', {
+        type: 'image/png',
+      }),
+    ])
+      assert.equal((await upload({}, file)).status, 400)
+    assert.equal((await upload({ alt: 'x'.repeat(301) })).status, 400)
+    assert.equal((await upload({ sort_order: -1 })).status, 400)
+    assert.equal((await upload({ event_id: 999 })).status, 404)
+    assert.equal(
+      (
+        await upload(
+          {},
+          new File([new Uint8Array(6 * 1024 * 1024)], 'huge.png', {
+            type: 'image/png',
+          }),
+        )
+      ).status,
+      413,
+    )
+    assert.equal(
+      (await (await request('/me/college', { token })).json()).images.find(
+        (row) => row.id === image.id,
+      ).url,
+      image.url,
+    )
+  } finally {
+    db.sqlite.close()
+  }
+})
+
+test('画像保存失敗: R2・DB・補償削除障害を永続予約から復旧', async () => {
+  const { db, bindings, request, upload, token } = await mediaSetup()
+  try {
+    bindings.R2.failPut = true
+    assert.equal((await upload()).status, 500)
+    assert.equal(db.sqlite.prepare('SELECT count(*) AS n FROM imgs').get().n, 0)
+    bindings.R2.failPut = false
+    db.sqlite.exec(
+      "CREATE TRIGGER reject_image BEFORE INSERT ON imgs BEGIN SELECT RAISE(ABORT, 'failure'); END",
+    )
+    assert.equal((await upload()).status, 500)
+    assert.equal(bindings.R2.objects.size, 0)
+    bindings.R2.failDelete = true
+    assert.equal((await upload()).status, 500)
+    assert.equal(bindings.R2.objects.size, 1)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      1,
+    )
+    bindings.R2.failDelete = false
+    await request('/me/college', { token })
+    assert.equal(bindings.R2.objects.size, 0)
+    assert.equal(
+      db.sqlite.prepare('SELECT count(*) AS n FROM r2_cleanup').get().n,
+      0,
+    )
+    await bindings.R2.put('abandoned', new ArrayBuffer(0), {
+      httpMetadata: { contentType: 'image/png' },
+    })
+    db.sqlite.exec(
+      "INSERT INTO r2_cleanup VALUES ('abandoned', '2020-01-01T00:00:00Z')",
+    )
+    await request('/me/college', { token })
+    assert.equal(bindings.R2.objects.size, 0)
   } finally {
     db.sqlite.close()
   }
