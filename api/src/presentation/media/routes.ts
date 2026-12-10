@@ -100,6 +100,30 @@ export function registerMediaRoutes(app: OpenAPIHono<env>) {
 
   app.openapi(
     createRoute({
+      method: 'delete',
+      path: '/me/college/images/{imageId}',
+      tags: ['画像'],
+      summary: '所属画像とR2実体を削除',
+      security,
+      middleware: [prepareAuth, authenticate, prepareMedia] as const,
+      request: { params: imageParamsSchema, query: collegeSelectionSchema },
+      responses: {
+        204: { description: '削除済み（R2障害時は永続予約から再試行）' },
+        ...errors,
+      },
+    }),
+    async (c) => {
+      await c.var.mediaService.remove(
+        c.var.identity.clientId,
+        c.req.valid('query').college_id,
+        c.req.valid('param').imageId,
+      )
+      return c.body(null, 204)
+    },
+  )
+
+  app.openapi(
+    createRoute({
       method: 'get',
       path: '/me/college/images/{imageId}',
       tags: ['画像'],

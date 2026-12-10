@@ -46,6 +46,22 @@ export class D1MediaRepository implements MediaRepository {
     if (!row) throw new AppError(404, 'IMAGE_NOT_FOUND', '画像がありません。')
     return imgSchema.parse(row)
   }
+  async remove(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+  ) {
+    const selected = await this.authorize(clientId, collegeId)
+    const result = await this.db
+      .prepare(
+        `DELETE FROM imgs WHERE id = ? AND college_id = ?
+      AND EXISTS (SELECT 1 FROM client_colleges WHERE client_id = ? AND college_id = imgs.college_id)`,
+      )
+      .bind(imageId, selected, clientId)
+      .run()
+    if (!result.meta.changes)
+      throw new AppError(404, 'IMAGE_NOT_FOUND', '画像がありません。')
+  }
   async stage(key: string) {
     await this.db
       .prepare('INSERT INTO r2_cleanup (key, ready_at) VALUES (?, ?)')

@@ -74,6 +74,14 @@ export class MediaService {
   ) {
     return this.repository.patch(clientId, collegeId, imageId, patch)
   }
+  async remove(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+  ) {
+    await this.repository.remove(clientId, collegeId, imageId)
+    await this.cleanup()
+  }
   async read(imageId: number, clientId?: number, collegeId?: number) {
     const image = await this.repository.find(imageId, clientId, collegeId)
     const object = await this.storage.get(image.key)
