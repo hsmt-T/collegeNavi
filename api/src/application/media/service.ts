@@ -1,3 +1,4 @@
+import type { ImagePatch } from '@collegenavi/schemas'
 import type {
   ImageInput,
   ImageStorage,
@@ -64,6 +65,14 @@ export class MediaService {
       }
       throw error
     }
+  }
+  patch(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+    patch: ImagePatch,
+  ) {
+    return this.repository.patch(clientId, collegeId, imageId, patch)
   }
   async read(imageId: number, clientId?: number, collegeId?: number) {
     const image = await this.repository.find(imageId, clientId, collegeId)

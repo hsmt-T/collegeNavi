@@ -5,6 +5,7 @@ import {
   imageResourceSchema,
   imageResource,
   imageParamsSchema,
+  imagePatchSchema,
 } from '@collegenavi/schemas'
 import type { env } from '../../infra/cloudflare/env'
 import { prepareAuth, authenticate } from '../auth/middleware'
@@ -57,6 +58,44 @@ export function registerMediaRoutes(app: OpenAPIHono<env>) {
       )
       return c.json(imageResource(image), 201)
     },
+  )
+
+  app.openapi(
+    createRoute({
+      method: 'patch',
+      path: '/me/college/images/{imageId}',
+      tags: ['画像'],
+      summary: '画像の代替テキスト・表示順を更新',
+      security,
+      middleware: [prepareAuth, authenticate, prepareMedia] as const,
+      request: {
+        params: imageParamsSchema,
+        query: collegeSelectionSchema,
+        body: {
+          required: true,
+          content: { 'application/json': { schema: imagePatchSchema } },
+        },
+      },
+      responses: {
+        200: {
+          description: '更新した画像',
+          content: { 'application/json': { schema: imageResourceSchema } },
+        },
+        ...errors,
+      },
+    }),
+    async (c) =>
+      c.json(
+        imageResource(
+          await c.var.mediaService.patch(
+            c.var.identity.clientId,
+            c.req.valid('query').college_id,
+            c.req.valid('param').imageId,
+            c.req.valid('json'),
+          ),
+        ),
+        200,
+      ),
   )
 
   app.openapi(

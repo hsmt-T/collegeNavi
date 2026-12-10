@@ -1,4 +1,4 @@
-import { imgSchema } from '@collegenavi/schemas'
+import { imgSchema, type ImagePatch } from '@collegenavi/schemas'
 import type { ImageInput, MediaRepository } from '../../domain/media/repository'
 import { AppError } from '../../domain/errors'
 import { D1CollegeRepository } from './college-repository'
@@ -22,6 +22,29 @@ export class D1MediaRepository implements MediaRepository {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'イベントがありません。')
     }
     return selected
+  }
+  async patch(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+    patch: ImagePatch,
+  ) {
+    const selected = await this.authorize(clientId, collegeId)
+    const row = await this.db
+      .prepare(
+        `UPDATE imgs SET alt = COALESCE(?, alt), sort_order = COALESCE(?, sort_order)
+      WHERE id = ? AND college_id = ? AND EXISTS (SELECT 1 FROM client_colleges WHERE client_id = ? AND college_id = imgs.college_id) RETURNING *`,
+      )
+      .bind(
+        patch.alt ?? null,
+        patch.sort_order ?? null,
+        imageId,
+        selected,
+        clientId,
+      )
+      .first()
+    if (!row) throw new AppError(404, 'IMAGE_NOT_FOUND', '画像がありません。')
+    return imgSchema.parse(row)
   }
   async stage(key: string) {
     await this.db

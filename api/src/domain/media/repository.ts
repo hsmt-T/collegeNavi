@@ -1,4 +1,4 @@
-import type { Img } from '@collegenavi/schemas'
+import type { Img, ImagePatch } from '@collegenavi/schemas'
 
 export interface ImageInput {
   alt: string
@@ -12,6 +12,12 @@ export interface MediaRepository {
     collegeId?: number,
     eventId?: number,
   ): Promise<number>
+  patch(
+    clientId: number,
+    collegeId: number | undefined,
+    imageId: number,
+    patch: ImagePatch,
+  ): Promise<Img>
   stage(key: string): Promise<void>
   create(
     clientId: number,
